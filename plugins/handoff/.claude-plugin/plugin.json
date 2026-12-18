@@ -1,0 +1,17 @@
+{
+  "name": "handoff",
+  "description": "Hand off a conversation to the next session: writes a self-contained handoff document, prints a copy-paste handoff message, and maintains a central queue of pending handoffs with a clickable index.",
+  "version": "3.5.0",
+  "author": {
+    "name": "YRC-Lab"
+  },
+  "userConfig": {
+    "language": {
+      "type": "string",
+      "title": "Handoff language",
+      "description": "Language of handoff documents and of the pending-file labels, for example en, zh-TW, ja. Empty means the skill asks on first use.",
+      "default": "",
+      "required": false
+    }
+  }
+}

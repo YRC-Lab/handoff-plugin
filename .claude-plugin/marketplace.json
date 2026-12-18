@@ -1,0 +1,22 @@
+{
+  "name": "handoff-plugin",
+  "description": "Hand off Claude Code conversations to the next session, with an optional watcher that starts the handoff before the prompt cache expires.",
+  "owner": {
+    "name": "YRC-Lab",
+    "url": "https://github.com/YRC-Lab"
+  },
+  "plugins": [
+    {
+      "name": "handoff",
+      "source": "./plugins/handoff",
+      "description": "Hand off a conversation to the next session: writes a self-contained handoff document, prints a copy-paste handoff message, and keeps a queue of pending handoffs with a generated index.",
+      "version": "3.5.0"
+    },
+    {
+      "name": "handoff-watcher",
+      "source": "./plugins/handoff-watcher",
+      "description": "Starts a handoff for you when the conversation sits idle before the prompt cache expires, when context use passes a threshold, or when a usage limit is nearly reached.",
+      "version": "0.4.0"
+    }
+  ]
+}

@@ -1,0 +1,290 @@
+{
+  "name": "handoff-watcher",
+  "version": "0.4.0",
+  "description": "Requests a handoff automatically when a conversation is idle and its prompt cache is about to expire, when context use passes a threshold, or when a usage limit is nearly used up. Every threshold, pattern and prompt is an option.",
+  "userConfig": {
+    "idleDelayMinutes": {
+      "type": "number",
+      "title": "Idle delay (minutes)",
+      "description": "Minutes after a turn ends before the automatic handoff is requested. Keep it below the prompt cache lifetime.",
+      "default": 50,
+      "required": false
+    },
+    "cacheTtlMinutes": {
+      "type": "number",
+      "title": "Prompt cache lifetime (minutes)",
+      "description": "A timer that fires after this long (for example after the computer slept) is dropped, because the cache is already cold.",
+      "default": 60,
+      "required": false
+    },
+    "contextHandoffIdleMinutes": {
+      "type": "number",
+      "title": "Idle delay past the handoff threshold (minutes)",
+      "description": "Short idle wait once context use is at or above the handoff threshold.",
+      "default": 3,
+      "required": false
+    },
+    "contextStopIdleMinutes": {
+      "type": "number",
+      "title": "Idle delay past the stop threshold (minutes)",
+      "description": "Short idle wait once context use is at or above the stop threshold.",
+      "default": 1,
+      "required": false
+    },
+    "bgGraceMinutes": {
+      "type": "number",
+      "title": "Background-work grace (minutes)",
+      "description": "With background tasks still pending, keep rechecking until this many idle minutes, then send the background prompt.",
+      "default": 55,
+      "required": false
+    },
+    "bgRecheckMinutes": {
+      "type": "number",
+      "title": "Background recheck interval (minutes)",
+      "description": "How often to recheck for pending background tasks while waiting.",
+      "default": 5,
+      "required": false
+    },
+    "contextNoticePercent": {
+      "type": "number",
+      "title": "Context notice (%)",
+      "description": "Context use at which a one-time notice is added to the user message.",
+      "default": 39,
+      "required": false
+    },
+    "contextHandoffPercent": {
+      "type": "number",
+      "title": "Context handoff threshold (%)",
+      "description": "From here on every message carries a note, and the idle delay becomes the short one.",
+      "default": 40,
+      "required": false
+    },
+    "contextStopPercent": {
+      "type": "number",
+      "title": "Context stop threshold (%)",
+      "description": "From here on the note says to stop and hand off immediately, with the shortest idle delay.",
+      "default": 60,
+      "required": false
+    },
+    "quotaLimitPercent": {
+      "type": "number",
+      "title": "Usage limit trigger (%)",
+      "description": "A forced handoff is requested when the 5-hour or 7-day usage limit reaches this percentage (once per limit window).",
+      "default": 95,
+      "required": false
+    },
+    "minTokens": {
+      "type": "number",
+      "title": "Minimum context tokens",
+      "description": "Conversations with less context than this are not handed off.",
+      "default": 60000,
+      "required": false
+    },
+    "handoffSkillPattern": {
+      "type": "string",
+      "title": "Handoff skill pattern",
+      "description": "Regular expression matched against a Skill tool call name; a match means a handoff already ran.",
+      "default": "^handoff(:handoff)?$",
+      "required": false
+    },
+    "handoffFilePattern": {
+      "type": "string",
+      "title": "Handoff file pattern",
+      "description": "Regular expression matched against the file_path of Write and Edit calls; a match counts as a hand-written handoff.",
+      "default": "_handoffs/Handoff_.*\\.md$|/pending\\.md$",
+      "required": false
+    },
+    "handoffCommandPattern": {
+      "type": "string",
+      "title": "Handoff command pattern",
+      "description": "Regular expression matched against Bash commands; a match counts as a handoff (unless the exclude pattern also matches).",
+      "default": "pending_index\\.py",
+      "required": false
+    },
+    "handoffCommandExcludePattern": {
+      "type": "string",
+      "title": "Handoff command exclude pattern",
+      "description": "Bash commands matching this do not count as a handoff (read-only queries).",
+      "default": "--(check|audit)\\b",
+      "required": false
+    },
+    "locale": {
+      "type": "string",
+      "title": "Locale for dates",
+      "description": "BCP 47 locale for the reset time in usage-limit text. Empty uses the system locale.",
+      "default": "",
+      "required": false
+    },
+    "timeZone": {
+      "type": "string",
+      "title": "Time zone for dates",
+      "description": "IANA time zone for the reset time, for example Europe/Berlin. Empty uses the system time zone.",
+      "default": "",
+      "required": false
+    },
+    "eventLog": {
+      "type": "boolean",
+      "title": "Write event log",
+      "description": "Append one line per decision (time, session id, event, numbers; no conversation content) to <config dir>/daemon/handoff-watcher.jsonl.",
+      "default": true,
+      "required": false
+    },
+    "stateFile": {
+      "type": "boolean",
+      "title": "State file",
+      "description": "Write the watcher's current state to $CLAUDE_CONFIG_DIR/handoff-watcher/state/<session id>.json for status lines.",
+      "default": true,
+      "required": false
+    },
+    "idlePrompt": {
+      "type": "string",
+      "title": "Idle handoff prompt",
+      "description": "Prompt sent when the conversation has been idle. Placeholder: {idleMinutes}.",
+      "default": "Handoff (automatic trigger from handoff-watcher: the conversation has been idle for about {idleMinutes} minutes and the prompt cache is about to expire. Call Skill(handoff:handoff). Treat this as triggered by the user: skip Step 0.5 and ask no questions; put any point that needs the user's decision under open decisions in the handoff document.)",
+      "required": false
+    },
+    "contextPrompt": {
+      "type": "string",
+      "title": "Context handoff prompt",
+      "description": "Prompt sent when context use is high and the conversation is idle. Placeholders: {percent}, {workerSuffix}.",
+      "default": "Handoff (automatic trigger from handoff-watcher: context is {percent}% used and the conversation is idle. Call Skill(handoff:handoff). Treat this as triggered by the user: skip Step 0.5 and ask no questions; put any point that needs the user's decision under open decisions in the handoff document.{workerSuffix})",
+      "required": false
+    },
+    "quotaPrompt": {
+      "type": "string",
+      "title": "Usage limit handoff prompt",
+      "description": "Prompt sent when a usage limit is nearly used up. Placeholder: {what}.",
+      "default": "Handoff (automatic trigger from handoff-watcher: {what}. Call Skill(handoff:handoff). Treat this as triggered by the user: skip Step 0.5 and ask no questions; put any point that needs the user's decision under open decisions in the handoff document.)",
+      "required": false
+    },
+    "backgroundPrompt": {
+      "type": "string",
+      "title": "Background work handoff prompt",
+      "description": "Prompt sent when background work stays pending until the grace time. Placeholders: {count}, {graceMinutes}, {idleMinutes}.",
+      "default": "Handoff (automatic trigger from handoff-watcher: background work was not collected, the conversation has been idle for about {graceMinutes} minutes and the prompt cache expires soon ({count}). First check with TaskOutput or ps whether these background tasks are still running; stop finished or unneeded ones with TaskStop. Then call Skill(handoff:handoff); the handoff document must say which background work is still running, where its output is, and how to take it over. Treat this as triggered by the user: skip Step 0.5 and ask no questions; put any point that needs the user's decision under open decisions in the handoff document.)",
+      "required": false
+    },
+    "reminderPrompt": {
+      "type": "string",
+      "title": "Worker report reminder prompt",
+      "description": "Worker mode only: prompt sent to an idle worker that has not reported. Placeholder: {idleMinutes}.",
+      "default": "Report reminder (automatic, from handoff-watcher; this is not a handoff): you are a worker and have been idle for about {idleMinutes} minutes with no report in your last answer. If your task list is done, write your report now and do not write a handoff document; if not, keep going; if you are stuck, say why in the unfinished part of the report.",
+      "required": false
+    },
+    "noticeNote": {
+      "type": "string",
+      "title": "Context notice text",
+      "description": "One-time note at the notice threshold. Placeholders: {percent}, {notice}, {handoff}, {stop}.",
+      "default": "[context {percent}%] Past {notice}%: close to {handoff}%, wrap up the current piece and get ready to hand off",
+      "required": false
+    },
+    "handoffNote": {
+      "type": "string",
+      "title": "Context handoff note text",
+      "description": "Note added to every message past the handoff threshold. Same placeholders.",
+      "default": "[context {percent}%] Past {handoff}%: finish the current piece, then run the handoff skill; take on no new work",
+      "required": false
+    },
+    "stopNote": {
+      "type": "string",
+      "title": "Context stop note text",
+      "description": "Note added to every message past the stop threshold. Same placeholders.",
+      "default": "[context {percent}%] Past {stop}%: stop now and run the handoff skill immediately",
+      "required": false
+    },
+    "quotaFiveHourName": {
+      "type": "string",
+      "title": "5-hour limit name",
+      "description": "How the 5-hour usage limit is named in the {what} text.",
+      "default": "5-hour usage limit",
+      "required": false
+    },
+    "quotaSevenDayName": {
+      "type": "string",
+      "title": "7-day limit name",
+      "description": "How the 7-day usage limit is named in the {what} text.",
+      "default": "7-day usage limit",
+      "required": false
+    },
+    "quotaWhat": {
+      "type": "string",
+      "title": "Usage limit description",
+      "description": "Template for one limit hit. Placeholders: {name}, {percent}, {reset}.",
+      "default": "{name} used {percent}%{reset}",
+      "required": false
+    },
+    "quotaReset": {
+      "type": "string",
+      "title": "Reset time template",
+      "description": "Template for the {reset} part. Placeholder: {time}.",
+      "default": ", resets {time}",
+      "required": false
+    },
+    "quotaJoin": {
+      "type": "string",
+      "title": "Separator between limit hits",
+      "description": "Joins the descriptions when two limits hit at once.",
+      "default": "; ",
+      "required": false
+    },
+    "quotaPauseNote": {
+      "type": "string",
+      "title": "Pause advice",
+      "description": "Appended to the usage-limit prompt when the 7-day limit is hit.",
+      "default": "; at the end of the handoff message, remind the user that pausing until the limit resets is advised",
+      "required": false
+    },
+    "backgroundCountKnown": {
+      "type": "string",
+      "title": "Background count text",
+      "description": "Text for {count} when the number is known. Placeholder: {n}.",
+      "default": "{n} running",
+      "required": false
+    },
+    "backgroundCountUnknown": {
+      "type": "string",
+      "title": "Background count unknown text",
+      "description": "Text for {count} when the number could not be determined.",
+      "default": "count unknown",
+      "required": false
+    },
+    "workerEnvVar": {
+      "type": "string",
+      "title": "Worker mode: worker marker variable",
+      "description": "Worker mode is off unless this is set. Name of the environment variable that marks a worker conversation (set and not 0).",
+      "default": "",
+      "required": false
+    },
+    "roleEnvVar": {
+      "type": "string",
+      "title": "Worker mode: role variable",
+      "description": "Name of the environment variable that holds a role name.",
+      "default": "",
+      "required": false
+    },
+    "nonWorkerRoles": {
+      "type": "string",
+      "title": "Worker mode: non-worker roles",
+      "description": "Comma-separated values of the role variable that are never workers, even when the worker marker is set.",
+      "default": "",
+      "required": false
+    },
+    "reportPattern": {
+      "type": "string",
+      "title": "Worker mode: report marker",
+      "description": "Regular expression (multiline) that marks a worker answer as a finished report.",
+      "default": "^REPORT:",
+      "required": false
+    },
+    "workerContextSuffix": {
+      "type": "string",
+      "title": "Worker mode: context prompt suffix",
+      "description": "Text inserted at {workerSuffix} in the context prompt, for workers only.",
+      "default": "",
+      "required": false
+    }
+  },
+  "author": {
+    "name": "YRC-Lab"
+  }
+}
