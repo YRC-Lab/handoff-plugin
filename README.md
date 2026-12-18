@@ -81,16 +81,17 @@ claude plugin update handoff-watcher@handoff-plugin
 
 ## 會執行哪些東西
 
-- handoff 沒有 hook。它會請 Claude 執行 `python3 .../tools/pending_index.py`，這支程式只用 Python 標準函式庫，只讀寫你的 pending.md，不連網。第一次設定時會執行 `claude plugin configure`，把設定存進 Claude Code。
-- handoff-watcher 是 Claude Code 的 mod（`hooks/register.ts`），不執行 shell 指令，但會在你離開時自動送出交接的訊息。每一次判斷都記錄在 `$CLAUDE_CONFIG_DIR/daemon/handoff-watcher.jsonl`，不記錄對話內容。
+- handoff 沒有 hook。它會請 Claude 執行 `sh .../tools/py pending_index.py`（`tools/py` 會依序試 `python3`、`python`、`py -3`，用第一個真的能跑的 Python 3），這支程式只用 Python 標準函式庫，只讀寫你的 pending.md，不連網。第一次設定時會執行 `claude plugin configure`，把設定存進 Claude Code。
+- handoff-watcher 是 Claude Code 的 mod（`hooks/register.ts`），不需要 Python；它會在你離開時自動送出交接的訊息。每一次判斷都記錄在 `$CLAUDE_CONFIG_DIR/daemon/handoff-watcher.jsonl`，不記錄對話內容。
 
 ## 已知限制
 
-- Needs Claude Code with plugin support; `handoff-watcher` additionally needs a version that loads mods (`hooks.json` with `modules`). Tested on Claude Code 2.1.352.
-- `pending_index.py` needs `python3` (standard library only).
-- The index uses `[[#heading]]` links. They are clickable in editors that support wiki links (for example Obsidian) and plain text elsewhere.
-- Tested on macOS. Linux: not tested. Windows: not tested.
-- `handoff-watcher` submits prompts on your behalf while you are away. It never runs while a handoff already happened since you last spoke, and every decision is logged to `$CLAUDE_CONFIG_DIR/daemon/handoff-watcher.jsonl` without conversation content.
+- 需要支援 plugin 的 Claude Code；handoff-watcher 還需要能載入 mod 的版本（`hooks.json` 裡的 `modules`）。在 Claude Code 2.1.352 上測過。
+- handoff 需要 Python 3.8 以上（只用標準函式庫）。
+- **Windows**：Claude Code 在 Windows 上用 Git Bash 執行指令，所以要先裝 Git for Windows。`python3` 常常只是 Microsoft Store 的空殼（執行時顯示「Python was not found」），python.org 的安裝程式也只提供 `python` 和 `py`；外掛會自動跳過空殼，改用 `python` 或 `py -3`。如果完全沒裝 Python，請從 python.org 安裝，並到「設定 → 應用程式 → 進階應用程式設定 → 應用程式執行別名」關掉 python.exe 與 python3.exe 的別名。Windows 目前只有自動測試，還沒有在實機上完整跑過。
+- 待接手清單的索引使用 `[[#標題]]` 連結：在支援 wiki 連結的編輯器（例如 Obsidian）可以點，在其他地方是純文字。
+- 在 macOS 上測過；Linux 還沒測。
+- handoff-watcher 會在你離開時替你送出交接的訊息。上次說話之後如果已經交接過，它不會再送；每次判斷都記在 `$CLAUDE_CONFIG_DIR/daemon/handoff-watcher.jsonl`，不記錄對話內容。
 
 ## 授權
 

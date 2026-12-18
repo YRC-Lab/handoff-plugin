@@ -30,7 +30,7 @@ Read `PENDING_FILE` in full. Do not work from the index block — it is generate
 Count entries mechanically, never by eye:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/tools/pending_index.py" --path "<PENDING_FILE>" --check
+sh "${CLAUDE_PLUGIN_ROOT}/tools/py" pending_index.py --path "<PENDING_FILE>" --check
 ```
 
 ## Step 2: Build the dependency view from what is already written
@@ -73,8 +73,8 @@ The index automatically marks entries that are overdue (deadline passed; zh `已
 ## Step 4: Rebuild the index (mandatory whenever entries or titles changed)
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/tools/pending_index.py" --path "<PENDING_FILE>"
-python3 "${CLAUDE_PLUGIN_ROOT}/tools/pending_index.py" --path "<PENDING_FILE>" --check
+sh "${CLAUDE_PLUGIN_ROOT}/tools/py" pending_index.py --path "<PENDING_FILE>"
+sh "${CLAUDE_PLUGIN_ROOT}/tools/py" pending_index.py --path "<PENDING_FILE>" --check
 ```
 
 Order matters: edit entries → retire → **then** rebuild. Rebuilding first leaves the index describing a file that no longer exists in that shape. Rebuilding the index ensures all navigation links match entry titles after any edit or retirement. Paste the tool's output as evidence.

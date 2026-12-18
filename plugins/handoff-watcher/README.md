@@ -54,7 +54,7 @@ Each decision (armed, skipped and why, sent) is appended as one JSON line to `$C
 
 ## Requirements
 
-`python3` on `PATH` (used to count background tasks from the session transcript; when it fails the count is unknown and treated as pending).
+None beyond Claude Code with mod support. Background tasks are counted by reading the session transcript through the mod file API (no Python). On macOS, Linux and WSL the event log is appended with `/bin/sh`; on native Windows it is written through the mod file API, and a log past 2 MiB moves to `handoff-watcher.jsonl.1`.
 
 ## Develop
 

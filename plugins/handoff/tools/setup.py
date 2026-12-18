@@ -4,8 +4,10 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 
 def get_settings_path():
@@ -31,19 +33,38 @@ def read_settings():
         return None, {}
 
 
+def own_marketplace():
+    """Marketplace this copy was installed from, read from its cache path
+    (.../plugins/cache/<marketplace>/handoff/<version>/tools/setup.py); None when run from elsewhere."""
+    parts = Path(__file__).resolve().parts
+    for i in range(len(parts) - 3):
+        if parts[i] == "cache" and parts[i + 2] == "handoff":
+            return parts[i + 1]
+    return None
+
+
 def find_plugin_ids(settings_data):
-    """Find handoff and handoff-watcher plugin IDs in enabledPlugins."""
-    enabled_plugins = settings_data.get("enabledPlugins")
-    if not isinstance(enabled_plugins, dict):
+    """Find the handoff and handoff-watcher plugin IDs in enabledPlugins.
+
+    handoff: enabled entries only, so an older install left disabled after switching marketplaces is
+    skipped (#3); among several, the one from this copy's own marketplace wins.
+    handoff-watcher: the one from the same marketplace as that handoff, enabled or not (apply --watcher on
+    turns a disabled one back on); else an enabled one; else a disabled one.
+    """
+    plugins = settings_data.get("enabledPlugins")
+    if not isinstance(plugins, dict):
         return None, None
-    handoff_id = None
-    watcher_id = None
-    for k in enabled_plugins.keys():
-        name = k.split("@")[0] if "@" in k else k
-        if name == "handoff" and handoff_id is None:
-            handoff_id = k
-        elif name == "handoff-watcher" and watcher_id is None:
-            watcher_id = k
+
+    def ids(name):
+        return [k for k in plugins if k.split("@")[0] == name]
+
+    handoffs = [k for k in ids("handoff") if plugins[k] is True]
+    mine = f"handoff@{own_marketplace()}"
+    handoff_id = mine if mine in handoffs else (handoffs[0] if handoffs else None)
+    market = handoff_id.split("@", 1)[1] if handoff_id and "@" in handoff_id else None
+    watchers = sorted(ids("handoff-watcher"),
+                      key=lambda k: (k != f"handoff-watcher@{market}", plugins[k] is not True))
+    watcher_id = watchers[0] if watchers else None
     return handoff_id, watcher_id
 
 
@@ -117,7 +138,8 @@ def build_show_data():
 
 def run_claude(cmd_args, stdin_data=None):
     """Execute a Claude Code CLI command with the current environment."""
-    claude_bin = os.environ.get("HANDOFF_CLAUDE_BIN") or "claude"
+    # shutil.which resolves claude.exe / claude.cmd on Windows, which a bare "claude" in argv does not.
+    claude_bin = os.environ.get("HANDOFF_CLAUDE_BIN") or shutil.which("claude") or "claude"
     proc = subprocess.run(
         [claude_bin] + cmd_args,
         input=stdin_data,

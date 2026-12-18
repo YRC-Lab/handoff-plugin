@@ -1,5 +1,18 @@
 # Changelog
 
+## handoff 3.5.1, handoff-watcher 0.4.1 — 2026-12-18
+
+Windows support (#1, reported by a lab student) and first-run setup after switching marketplaces (#3).
+
+- handoff: tools run through `tools/py`, which uses the first Python 3 that really runs (`python3`, `python`, `py -3`) and skips the Microsoft Store `python3` stub; when none runs it exits 127 with install steps. Skills no longer call `python3` directly. The launcher sets `PYTHONUTF8=1` so non-ASCII paths print on Windows consoles.
+- handoff: first-run setup no longer picks a disabled older install after switching marketplaces (#3); it uses the enabled `handoff` from its own marketplace and the watcher from the same one.
+- handoff: `setup.py` finds `claude` with `shutil.which`, which resolves `claude.exe` / `claude.cmd` on Windows.
+- handoff-watcher: background tasks are counted from the transcript through the mod file API; no Python needed.
+- handoff-watcher: state file write, rename and week-old cleanup use the mod file API instead of `/bin/sh` and `find -delete`.
+- handoff-watcher: on native Windows the event log is appended through a conditional file write (rotates to `.1` past 2 MiB) and a configurable environment variable is read with `cmd /c set`; elsewhere both still use `/bin/sh`.
+- handoff-watcher: the config folder falls back to `USERPROFILE/.claude` when `HOME` is unset.
+- README: Windows requirements (Git for Windows, a real Python 3, how to turn off the Store aliases); the zh-TW README's limits section is now in Chinese.
+
 ## 3.5.0 — 2026-12-18 (first public release, YRC-Lab/handoff-plugin)
 
 - Marketplace renamed to `handoff-plugin`; install with `handoff@handoff-plugin`. README.md is now Traditional Chinese; the English README moved to README.en.md.

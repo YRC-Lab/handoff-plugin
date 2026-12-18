@@ -15,7 +15,9 @@ type Ctl = {
   tokens: number
   percent: number | undefined
   pending: number
-  pyExit: number
+  noTranscript: boolean
+  platform: 'macos' | 'windows' | 'linux'
+  pad: number
   limits: Limit[]
   env: Record<string, string>
 }
@@ -25,7 +27,7 @@ type Ctl = {
 function world(on: On, init: Partial<Ctl> = {}) {
   const clock = mock.clock(on)
   mock.store(on)
-  const ctl: Ctl = { tokens: 200_000, percent: undefined, pending: 0, pyExit: 0, limits: [], env: {}, ...init }
+  const ctl: Ctl = { tokens: 200_000, percent: undefined, pending: 0, noTranscript: false, platform: 'macos', pad: 0, limits: [], env: {}, ...init }
   const submitted: string[] = []
   const contexts: (readonly string[] | undefined)[] = []
   const toasts: string[] = []
@@ -44,32 +46,74 @@ function world(on: On, init: Partial<Ctl> = {}) {
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('session.start', (_, e) => ({ cwd: e.cwd }) as any)
   on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: ctl.tokens, percent: ctl.percent, window: 1_000_000 }, rateLimits: ctl.limits } }) as any)
-  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/tmp/h' : (ctl.env[e.name] !== undefined ? ctl.env[e.name] : undefined) }) as any)
+  on('env.get', (_, e) => ({ value: ctl.env[e.name] !== undefined ? ctl.env[e.name] : e.name === 'HOME' ? '/tmp/h' : undefined }) as any)
   on('session.id', () => ({ value: 'sid-1' }) as any)
   const runs: string[] = []
   on('process.run', (_, e) => {
     runs.push(JSON.stringify(e))
-    // a configurable environment variable is read through printenv
+    // a configurable environment variable: printenv on POSIX, `set NAME` through cmd.exe on Windows
     if (e.argv[2]?.includes('printenv')) return { value: { exitCode: 0, stdout: ctl.env[String(e.argv[4])] !== undefined ? `${ctl.env[String(e.argv[4])]}\n` : '', stderr: '' } } as any
-    return { value: { exitCode: ctl.pyExit, stdout: `${ctl.pending}\n`, stderr: '' } } as any
+    if (e.argv[0] === 'cmd.exe') {
+      const name = String(e.argv[4]).toLowerCase()
+      const lines = Object.entries(ctl.env).filter(([k]) => k.toLowerCase().startsWith(name)).map(([k, v]) => `${k}=${v}`)
+      return { value: { exitCode: lines.length ? 0 : 1, stdout: lines.map(l => `${l}\r\n`).join(''), stderr: '' } } as any
+    }
+    return { value: { exitCode: 0, stdout: '', stderr: '' } } as any
   })
-  return { clock, submitted, contexts, toasts, ctl, runs }
+  // The session transcript: ctl.pending background tasks still running, plus one that already finished.
+  const TRANSCRIPT = '/tmp/h/.claude/projects/p/sid-1.jsonl'
+  const transcript = () => {
+    const use = (id: string) => JSON.stringify({ message: { content: [{ type: 'tool_use', id, input: { command: 'x', run_in_background: true } }] } })
+    const lines = [...(ctl.pad ? ['x'.repeat(ctl.pad)] : []), use('toolu_finished'), JSON.stringify({ message: { content: '<task-notification><tool-use-id>toolu_finished</tool-use-id></task-notification>' } })]
+    for (let i = 0; i < ctl.pending; i++) lines.push(use(`toolu_bg${i}`))
+    return `${lines.join('\n')}\n`
+  }
+  // An in-memory file system behind $.fs; every call is recorded in runs as well.
+  const files = new Map<string, { text: string; version: number; mtimeMs: number }>()
+  const fileOf = (path: string) => (path === TRANSCRIPT && !ctl.noTranscript ? { text: transcript(), version: 1, mtimeMs: 0 } : files.get(path))
+  const missing = (path: string) => Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
+  on('session.info', () => ({ value: { transcriptPath: TRANSCRIPT, platform: ctl.platform } }) as any)
+  on('fs.read', (_, e) => {
+    runs.push(JSON.stringify({ fs: 'read', path: e.path, offset: e.offset }))
+    const f = fileOf(e.path)
+    if (!f) throw missing(e.path)
+    const from = e.offset ?? 0
+    return { value: f.text.slice(from, e.length === undefined ? undefined : from + e.length) } as any
+  })
+  on('fs.stat', (_, e) => {
+    const f = fileOf(e.path)
+    if (!f) throw missing(e.path)
+    return { value: { kind: 'file', size: f.text.length, mtimeMs: f.mtimeMs, isLink: false, version: f.version } } as any
+  })
+  on('fs.exists', (_, e) => ({ value: fileOf(e.path) !== undefined || [...files.keys()].some(k => k.startsWith(`${e.path}/`)) }) as any)
+  on('fs.write', async (_, e) => {
+    runs.push(JSON.stringify({ fs: 'write', path: e.path, text: e.text }))
+    const f = files.get(e.path)
+    if (e.ifVersion !== undefined && (f?.version ?? 0) !== e.ifVersion) return { value: { isSet: false, version: f?.version ?? 0 } } as any
+    files.set(e.path, { text: e.text, version: (f?.version ?? 0) + 1, mtimeMs: await clock.now() })
+    return { value: e.ifVersion !== undefined ? { isSet: true, version: (f?.version ?? 0) + 1 } : undefined } as any
+  })
+  on('fs.rename', (_, e) => {
+    runs.push(JSON.stringify({ fs: 'rename', from: e.from, to: e.to }))
+    const f = files.get(e.from)
+    if (!f) throw missing(e.from)
+    files.delete(e.from)
+    files.set(e.to, f)
+    return { value: undefined } as any
+  })
+  on('fs.list', (_, e) => ({ value: [...files.keys()].filter(k => k.startsWith(`${e.path}/`)).map(k => ({ name: k.slice(e.path.length + 1), kind: 'file', size: files.get(k)!.text.length })) }) as any)
+  on('fs.remove', (_, e) => {
+    runs.push(JSON.stringify({ fs: 'remove', path: e.path }))
+    files.delete(e.path)
+    return { value: undefined } as any
+  })
+  return { clock, submitted, contexts, toasts, ctl, runs, files }
 }
 
 function lastState(runs: string[]): any {
   for (let i = runs.length - 1; i >= 0; i--) {
-    try {
-      const raw = runs[i]; if (!raw) continue; const r = JSON.parse(raw)
-      const argv: string[] = r.argv ?? []
-      if (argv.some(a => typeof a === 'string' && a.endsWith('/handoff-watcher/state/sid-1.json.tmp'))) {
-        for (const a of argv) {
-          try {
-            const parsed = JSON.parse(a)
-            if (parsed && parsed.version === 1) return parsed
-          } catch {}
-        }
-      }
-    } catch {}
+    const r = JSON.parse(runs[i]!)
+    if (r.fs === 'write' && String(r.path).endsWith('/handoff-watcher/state/sid-1.json.tmp')) return JSON.parse(r.text)
   }
   return undefined
 }
@@ -286,22 +330,21 @@ test('pending background work: nothing sent; once collected, sent after the next
   expect(ctxFires(submitted)).toHaveLength(1)
 })
 
-test('background work that cannot be determined (python fails) counts as pending: nothing sent', async ($, on) => {
-  const { clock, submitted } = world(on, { tokens: 400_000, percent: 70, pyExit: 2 })
+test('background work that cannot be determined (no transcript) counts as pending: nothing sent', async ($, on) => {
+  const { clock, submitted } = world(on, { tokens: 400_000, percent: 70, noTranscript: true })
   await $.prompt.submit(userSays('a'))
   await $.turn.complete(turnEnd as any)
   await clock.advance(CTX_IDLE_MS.stop * 5)
   expect(ctxFires(submitted)).toHaveLength(0)
 })
 
-test('python3 is taken from PATH, not an absolute path', async ($, on) => {
+test('background tasks are counted from the transcript without python or a shell (issue #1)', async ($, on) => {
   const { clock, runs } = world(on)
   await $.prompt.submit(userSays('a'))
   await $.turn.complete(turnEnd as any)
   await clock.advance(FIRE_AFTER_MS + 1000)
-  const py = runs.map(r => JSON.parse(r).argv[0]).filter((a: string) => a.includes('python'))
-  expect(py.length).toBeGreaterThan(0)
-  expect(py.every((a: string) => a === 'python3')).toBe(true)
+  expect(runs.some(r => r.includes('sid-1.jsonl') && r.includes('"read"'))).toBe(true)
+  expect(runs.some(r => r.includes('python'))).toBe(false)
 })
 
 test('no context handoff when the handoff skill already ran', async ($, on) => {
@@ -338,6 +381,15 @@ test('hand-written: a Bash command containing pending_index.py, then idle, sends
   const { clock, submitted } = world(on)
   await $.prompt.submit(userSays('a'))
   await $.tool.call({ tool: 'Bash', command: 'python3 /x/pending_index.py --path /y/pending.md' } as any)
+  await $.turn.complete(turnEnd as any)
+  await clock.advance(FIRE_AFTER_MS + 1000)
+  expect(fires(submitted)).toBe(0)
+})
+
+test('the index run through the tools/py launcher counts as handed off too (handoff 3.5.1)', async ($, on) => {
+  const { clock, submitted } = world(on)
+  await $.prompt.submit(userSays('a'))
+  await $.tool.call({ tool: 'Bash', command: 'sh "/p/tools/py" pending_index.py --path "/y/pending.md"' } as any)
   await $.turn.complete(turnEnd as any)
   await clock.advance(FIRE_AFTER_MS + 1000)
   expect(fires(submitted)).toBe(0)
@@ -727,7 +779,7 @@ test('options bgGraceMinutes and bgRecheckMinutes: the background prompt comes a
   expect(submitted).toHaveLength(1)
   expect(submitted[0]).toContain('about 20 minutes')
   // rechecks happened: python ran more than twice between minute 10 and 20
-  expect(runs.filter(r => r.includes('"python3"')).length).toBeGreaterThanOrEqual(3)
+  expect(runs.filter(r => r.includes('sid-1.jsonl') && r.includes('"read"')).length).toBeGreaterThanOrEqual(3)
 })
 
 test('option handoffSkillPattern: a custom skill name counts as a handoff', { options: { handoffSkillPattern: '^my-handoff$' } }, async ($, on) => {
@@ -847,7 +899,7 @@ test('options backgroundPrompt, backgroundCountKnown, backgroundCountUnknown', {
 })
 
 test('option backgroundCountUnknown: used when the count cannot be determined', { options: { backgroundCountUnknown: 'who knows' } }, async ($, on) => {
-  const { clock, submitted } = world(on, { tokens: 300_000, pyExit: 2 })
+  const { clock, submitted } = world(on, { tokens: 300_000, noTranscript: true })
   await $.prompt.submit(userSays('a'))
   await $.turn.complete(turnEnd as any)
   await clock.advance(BG_GRACE_MS + 1000)
@@ -1007,4 +1059,65 @@ test('state file: path uses CLAUDE_CONFIG_DIR when env.get returns it', async ($
   expect(st.status).toBe('armed')
   const found = runs.some(r => r.includes('/custom/claude/handoff-watcher/state/sid-1.json.tmp'))
   expect(found).toBe(true)
+})
+
+// ── native Windows (issue #1): no /bin/sh, no python3, maybe no HOME ──
+// USERPROFILE is written POSIX-style: the test host resolves 'C:/' as a relative path
+const WIN = { platform: 'windows' as const, env: { HOME: '', USERPROFILE: '/win/Users/s' } }
+
+test('windows: a whole idle handoff runs no /bin/sh and no python', async ($, on) => {
+  const { clock, submitted, runs } = world(on, WIN)
+  await $.prompt.submit(userSays('a'))
+  await $.turn.complete(turnEnd as any)
+  await clock.advance(FIRE_AFTER_MS + 1000)
+  expect(fires(submitted)).toBe(1)
+  expect(runs.some(r => r.includes('/bin/sh') || r.includes('python'))).toBe(false)
+})
+
+test('windows: without HOME, files go under USERPROFILE/.claude; the event log is appended line by line', async ($, on) => {
+  const { clock, files } = world(on, WIN)
+  await $.prompt.submit(userSays('a'))
+  await $.turn.complete(turnEnd as any)
+  await clock.advance(FIRE_AFTER_MS + 1000)
+  expect(files.has('/win/Users/s/.claude/handoff-watcher/state/sid-1.json')).toBe(true)
+  const log = files.get('/win/Users/s/.claude/daemon/handoff-watcher.jsonl')!.text.trim().split('\n').map(l => JSON.parse(l))
+  expect(log.map(l => l.event)).toContain('armed')
+  expect(log.map(l => l.event)).toContain('sent')
+})
+
+test('windows: a log past the size limit moves to .1 before the next line', async ($, on) => {
+  const { clock, files } = world(on, WIN)
+  files.set('/win/Users/s/.claude/daemon/handoff-watcher.jsonl', { text: 'x'.repeat(3 * 1024 * 1024), version: 1, mtimeMs: 0 })
+  await $.prompt.submit(userSays('a'))
+  await $.turn.complete(turnEnd as any)
+  expect(files.get('/win/Users/s/.claude/daemon/handoff-watcher.jsonl.1')!.text.length).toBe(3 * 1024 * 1024)
+  expect(files.get('/win/Users/s/.claude/daemon/handoff-watcher.jsonl')!.text.length).toBeLessThan(10_000)
+})
+
+test('windows: the worker variable is read through cmd set, matching the exact name only', { options: W }, async ($, on) => {
+  const { clock, submitted, runs } = world(on, { ...WIN, env: { ...WIN.env, TEST_WORKER_X: 'no', TEST_WORKER: '1', TEST_ROLE: 'worker' } })
+  await $.prompt.submit(fromPeer())
+  await $.turn.complete(turnEnd as any)
+  await clock.advance(FIRE_AFTER_MS + 1000)
+  expect(submitted.filter(isRemind)).toHaveLength(1)
+  expect(runs.some(r => r.includes('cmd.exe'))).toBe(true)
+})
+
+test('a transcript larger than one read, with a line cut at the read boundary, is counted right', async ($, on) => {
+  const { clock, submitted } = world(on, { tokens: 300_000, pending: 2, pad: 4 * 1024 * 1024 - 20 })
+  await $.prompt.submit(userSays('a'))
+  await $.turn.complete(turnEnd as any)
+  await clock.advance(BG_GRACE_MS + 1000)
+  expect(submitted).toEqual([D.backgroundPrompt(2)])
+})
+
+test('state files untouched for over a week are removed at session start; fresh ones stay', async ($, on) => {
+  const { clock, files } = world(on)
+  const dir = '/tmp/h/.claude/handoff-watcher/state'
+  files.set(`${dir}/old.json`, { text: '{}', version: 1, mtimeMs: 0 })
+  await clock.advance(8 * 24 * 60 * MIN)
+  files.set(`${dir}/new.json`, { text: '{}', version: 1, mtimeMs: await clock.now() })
+  await $.session.start({ cwd: '/w' } as any)
+  expect(files.has(`${dir}/old.json`)).toBe(false)
+  expect(files.has(`${dir}/new.json`)).toBe(true)
 })

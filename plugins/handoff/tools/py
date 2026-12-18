@@ -1,0 +1,19 @@
+#!/bin/sh
+# Run a tool from this folder with the first Python 3 that really runs: python3, python, then py -3.
+# On Windows `python3` is often the Microsoft Store alias, which only prints "Python was not found"
+# and exits non-zero, and python.org installs only `python` and `py`; the probe skips such stubs.
+# usage: sh <this folder>/py <tool.py> [args...]
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+tool=$1
+shift
+export PYTHONUTF8=1
+for cand in python3 python "py -3"; do
+  # $cand is split on purpose: "py -3" is a command and its argument.
+  if $cand -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then
+    exec $cand "$dir/$tool" "$@"
+  fi
+done
+echo "handoff: no working Python 3.8+ found (tried python3, python, py -3)." >&2
+echo "Install Python from https://www.python.org/downloads/ . On Windows, also turn off the python3 alias:" >&2
+echo "Settings > Apps > Advanced app settings > App execution aliases > python3.exe / python.exe (Off)." >&2
+exit 127

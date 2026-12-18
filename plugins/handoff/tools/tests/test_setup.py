@@ -123,6 +123,29 @@ class TestSetup(unittest.TestCase):
         self.assertEqual(data["handoff"]["id"], "handoff@official")
         self.assertIsNone(data["handoff"]["language"])
 
+    def test_disabled_older_install_is_skipped(self):
+        """#3: a disabled install left from another marketplace is not chosen."""
+        initial = {"enabledPlugins": {
+            "handoff@claude-handoff": False, "handoff-watcher@yr-mods": False,
+            "handoff@handoff-plugin": True, "handoff-watcher@handoff-plugin": True}}
+        self.settings_file.write_text(json.dumps(initial, indent=2), encoding="utf-8")
+        data = json.loads(self.run_setup(["show"]).stdout)
+        self.assertEqual(data["handoff"]["id"], "handoff@handoff-plugin")
+        self.assertEqual(data["watcher"]["id"], "handoff-watcher@handoff-plugin")
+
+    def test_watcher_from_the_same_marketplace_wins(self):
+        initial = {"enabledPlugins": {
+            "handoff-watcher@other": True, "handoff@handoff-plugin": True, "handoff-watcher@handoff-plugin": True}}
+        self.settings_file.write_text(json.dumps(initial, indent=2), encoding="utf-8")
+        data = json.loads(self.run_setup(["show"]).stdout)
+        self.assertEqual(data["watcher"]["id"], "handoff-watcher@handoff-plugin")
+
+    def test_only_disabled_installs_means_not_installed(self):
+        initial = {"enabledPlugins": {"handoff@claude-handoff": False}}
+        self.settings_file.write_text(json.dumps(initial, indent=2), encoding="utf-8")
+        data = json.loads(self.run_setup(["show"]).stdout)
+        self.assertIsNone(data["handoff"]["id"])
+
     def test_case_3_apply_both_installed(self):
         """3. apply --language zh-TW --watcher on --idle 45 --context 35 with both installed ->
         show: configured true, labels zh-TW, watcher idle 45 context 35;

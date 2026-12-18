@@ -1,6 +1,6 @@
 {
   "name": "handoff-watcher",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Requests a handoff automatically when a conversation is idle and its prompt cache is about to expire, when context use passes a threshold, or when a usage limit is nearly used up. Every threshold, pattern and prompt is an option.",
   "userConfig": {
     "idleDelayMinutes": {
