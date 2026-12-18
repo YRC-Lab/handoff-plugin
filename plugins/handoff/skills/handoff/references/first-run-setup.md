@@ -9,7 +9,7 @@ Only **after the handoff is confirmed to proceed** — the user triggered it, or
 ## Detection
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/tools/setup.py" show
+sh "${CLAUDE_PLUGIN_ROOT}/tools/py" setup.py show
 ```
 
 The output is one JSON object. `configured: true` means a language is saved: skip setup. `configured: false` means this is the first run. `watcher.id: null` means handoff-watcher is not installed.
@@ -19,7 +19,7 @@ The output is one JSON object. `configured: true` means a language is saved: ski
 1. Save the defaults before the handoff, so the run is complete even if nobody answers:
 
    ```bash
-   python3 "${CLAUDE_PLUGIN_ROOT}/tools/setup.py" apply --language <language of this conversation> --watcher on
+   sh "${CLAUDE_PLUGIN_ROOT}/tools/py" setup.py apply --language <language of this conversation> --watcher on
    ```
 
    Exit 3 means the handoff plugin is not in Claude Code's settings (another agent such as Codex or Antigravity): nothing is saved and no questions are shown; the user can note a language in `AGENTS.md`.

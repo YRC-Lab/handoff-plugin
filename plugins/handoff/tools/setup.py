@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -117,7 +118,8 @@ def build_show_data():
 
 def run_claude(cmd_args, stdin_data=None):
     """Execute a Claude Code CLI command with the current environment."""
-    claude_bin = os.environ.get("HANDOFF_CLAUDE_BIN") or "claude"
+    # shutil.which resolves claude.exe / claude.cmd on Windows, which a bare "claude" in argv does not.
+    claude_bin = os.environ.get("HANDOFF_CLAUDE_BIN") or shutil.which("claude") or "claude"
     proc = subprocess.run(
         [claude_bin] + cmd_args,
         input=stdin_data,

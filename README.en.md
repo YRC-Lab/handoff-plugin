@@ -71,8 +71,8 @@ Before recording anything as done, the skill runs `ls`/`grep` to confirm the art
 ### Verifying the index
 
 ```bash
-python3 plugins/handoff/tools/pending_index.py --check   # is the index current?
-python3 plugins/handoff/tools/pending_index.py --audit   # is the index correct?
+sh plugins/handoff/tools/py pending_index.py --check   # is the index current?
+sh plugins/handoff/tools/py pending_index.py --audit   # is the index correct?
 ```
 
 These answer different questions. `--check` compares the file against a freshly computed index — the tool against itself — so it cannot detect that the *generator* is wrong. `--audit` asserts invariants about the output instead: every entry indexed exactly once per section, no entry duplicated within a section, and no back-link written inside a handoff message's code fence.
@@ -90,9 +90,9 @@ The skills are plain `SKILL.md` files, so agents that read skills can use them. 
 ## Known limitations
 
 - Needs Claude Code with plugin support; `handoff-watcher` additionally needs a version that loads mods (`hooks.json` with `modules`). Tested on Claude Code 2.1.352.
-- `pending_index.py` needs `python3` (standard library only).
+- The handoff tools need Python 3.8+ (standard library only). They run through `tools/py`, which tries `python3`, `python`, then `py -3` and uses the first that really runs.
 - The index uses `[[#heading]]` links. They are clickable in editors that support wiki links (for example Obsidian) and plain text elsewhere.
-- Tested on macOS. Linux: not tested. Windows: not tested.
+- Tested on macOS. Linux: not tested. Windows: covered by automated tests only. Claude Code runs commands through Git Bash there, so install Git for Windows. `python3` is often a Microsoft Store stub that prints "Python was not found"; the launcher skips it. If no Python is installed, install it from python.org and turn off the python.exe / python3.exe aliases under Settings > Apps > Advanced app settings > App execution aliases.
 - `handoff-watcher` submits prompts on your behalf while you are away. It never runs while a handoff already happened since you last spoke, and every decision is logged to `$CLAUDE_CONFIG_DIR/daemon/handoff-watcher.jsonl` without conversation content.
 
 ## License

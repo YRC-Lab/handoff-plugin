@@ -606,7 +606,7 @@ def main():
     if not args.path.exists():
         print(f"File not found: {args.path}\n"
               f"Specify pending file with --path or set PENDING_FILE environment variable:\n"
-              f"  python3 {Path(__file__).name} --path ~/your-workspace/_handoffs/pending.md\n"
+              f"  sh {Path(__file__).with_name('py')} {Path(__file__).name} --path ~/your-workspace/_handoffs/pending.md\n"
               f"  export PENDING_FILE=~/your-workspace/_handoffs/pending.md",
               file=sys.stderr)
         return 2

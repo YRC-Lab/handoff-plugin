@@ -3,6 +3,7 @@ import type { Hook, Register, PluginOptions } from 'claude-code'
 type Engine = Parameters<Hook<'turn.complete'>>[0]
 
 const MIN = 60_000
+const STATE_MAX_AGE_MS = 7 * 24 * 60 * MIN // state files of sessions untouched this long are removed
 
 // ---------------------------------------------------------------------------
 // Options. Every tunable value is a `userConfig` field in .claude-plugin/plugin.json.
@@ -172,29 +173,55 @@ export function buildConfig(options?: PluginOptions) {
   }
 }
 
-// Background work started with run_in_background that has no task-notification yet.
-const PENDING_BG_PY = `import glob,json,os,re,sys
-g=glob.glob(os.path.join(sys.argv[2],'projects','*',sys.argv[1]+'.jsonl'))
-if not g: sys.exit(2)
-s,d={},set()
-for l in open(g[0],encoding='utf-8',errors='ignore'):
-    if 'run_in_background' in l:
-        try: m=json.loads(l).get('message',{})
-        except ValueError: continue
-        for c in (m.get('content') if isinstance(m.get('content'),list) else []):
-            if c.get('type')=='tool_use' and c.get('input',{}).get('run_in_background'): s[c['id']]=1
-    d.update(re.findall(r'<tool-use-id>(toolu_\\w+)</tool-use-id>',l))
-print(len([i for i in s if i not in d]))`
+// Claude's config folder: CLAUDE_CONFIG_DIR, else ~/.claude (HOME; USERPROFILE on native Windows, which often has no HOME).
+async function configDir($: Engine): Promise<string> {
+  const set = await $.env.get('CLAUDE_CONFIG_DIR')
+  if (set) return set
+  const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE'))
+  return `${home}/.claude`
+}
 
-// Number of pending background tasks; -1 when it cannot be determined (no transcript, python failed):
-// -1 is treated as "there is some".
+let platformSeen: string | undefined
+async function isWindows($: Engine): Promise<boolean> {
+  if (platformSeen === undefined) platformSeen = (await $.session.info()).platform ?? 'unknown'
+  return platformSeen === 'windows'
+}
+
+// Number of background tasks started with run_in_background that have no task-notification yet, read from this
+// session's transcript in pieces ($.fs.read answers at most 4 MiB at a time). -1 when it cannot be determined
+// (no transcript, read failed): -1 is treated as "there is some".
+const READ_CHUNK = 4 * 1024 * 1024
 async function pendingBackground($: Engine): Promise<number> {
   try {
-    const home = await $.env.get('HOME')
-    const cfg = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`
-    const r = await $.process.run(['python3', '-c', PENDING_BG_PY, await $.session.id(), cfg])
-    const n = Number(r.stdout.trim())
-    return r.exitCode !== 0 || !Number.isFinite(n) ? -1 : n
+    const { transcriptPath } = await $.session.info()
+    if (!transcriptPath) return -1
+    const { size } = await $.fs.stat(transcriptPath)
+    const started = new Set<string>()
+    const done = new Set<string>()
+    const scan = (line: string) => {
+      if (line.includes('run_in_background')) {
+        try {
+          const content = JSON.parse(line)?.message?.content
+          if (Array.isArray(content))
+            for (const c of content)
+              if (c?.type === 'tool_use' && c.input?.run_in_background && typeof c.id === 'string') started.add(c.id)
+        } catch {
+          // a line that is not JSON starts nothing
+        }
+      }
+      for (const m of line.matchAll(/<tool-use-id>(toolu_\w+)<\/tool-use-id>/g)) if (m[1]) done.add(m[1])
+    }
+    let rest = ''
+    for (let offset = 0; offset < size; offset += READ_CHUNK) {
+      const text = String(await $.fs.read(transcriptPath, { offset, length: Math.min(READ_CHUNK, size - offset) }))
+      const lines = (rest + text).split('\n')
+      rest = lines.pop() ?? ''
+      lines.forEach(scan)
+    }
+    scan(rest)
+    let n = 0
+    for (const id of started) if (!done.has(id)) n++
+    return n
   } catch {
     return -1
   }
@@ -253,20 +280,11 @@ async function writeState(
       lastState.fireAt = null
       lastState.fireKind = null
     }
-    const home = await $.env.get('HOME')
-    const dir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`
-    const file = `${dir}/handoff-watcher/state/${sid}.json`
+    const file = `${await configDir($)}/handoff-watcher/state/${sid}.json`
     const tmp = `${file}.tmp`
     const payload = JSON.stringify(lastState)
-    await $.process.run([
-      '/bin/sh',
-      '-c',
-      'mkdir -p "$(dirname "$3")" && printf "%s" "$1" > "$2" && mv "$2" "$3"',
-      'hw',
-      payload,
-      tmp,
-      file,
-    ])
+    await $.fs.write(tmp, payload)
+    await $.fs.rename(tmp, file)
   } catch {
     // writing state must not block
   }
@@ -277,12 +295,33 @@ async function writeState(
 async function logEvent($: Engine, cfg: Config, event: string, extra: Record<string, unknown> = {}) {
   if (!cfg.s.eventLog) return
   try {
-    const home = await $.env.get('HOME')
-    const dir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`
+    const file = `${await configDir($)}/daemon/handoff-watcher.jsonl`
     const line = JSON.stringify({ ts: new Date(await $.clock.now()).toISOString(), sid: await $.session.id(), event, ...extra })
-    await $.process.run(['/bin/sh', '-c', 'mkdir -p "$(dirname "$2")" && printf "%s\\n" "$1" >> "$2"', 'hw', line, `${dir}/daemon/handoff-watcher.jsonl`])
+    if (await isWindows($)) await appendWindows($, file, line)
+    else await $.process.run(['/bin/sh', '-c', 'mkdir -p "$(dirname "$2")" && printf "%s\\n" "$1" >> "$2"', 'hw', line, file])
   } catch {
     // logging must not block a handoff
+  }
+}
+
+// Native Windows has no /bin/sh. Append through a conditional write, so sessions sharing the log take turns;
+// a log past LOG_ROTATE_BYTES moves to <file>.1 first, keeping each read under the 4 MiB $.fs.read limit.
+const LOG_ROTATE_BYTES = 2 * 1024 * 1024
+async function appendWindows($: Engine, file: string, line: string) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    let version = 0
+    let old = ''
+    if (await $.fs.exists(file)) {
+      const st = await $.fs.stat(file)
+      if (st.size > LOG_ROTATE_BYTES) {
+        await $.fs.rename(file, `${file}.1`)
+        continue
+      }
+      version = st.version ?? 0
+      old = String(await $.fs.read(file))
+    }
+    const r = await $.fs.write(file, `${old}${line}\n`, { ifVersion: version })
+    if (!r || r.isSet) return
   }
 }
 
@@ -316,6 +355,13 @@ async function commitQuota($: Engine, cfg: Config, hits: QuotaHit[]) {
 // An environment variable whose name is an option. $.env.get only takes a literal name, so a configurable
 // name is read through the shell: unset or empty gives ''.
 async function envValue($: Engine, name: string): Promise<string> {
+  if (await isWindows($)) {
+    // `set NAME` lists every variable starting with NAME; keep the exact one (names are case-insensitive there)
+    const r = await $.process.run(['cmd.exe', '/d', '/c', 'set', name])
+    const want = `${name.toLowerCase()}=`
+    const hit = r.stdout.split(/\r?\n/).find(l => l.toLowerCase().startsWith(want))
+    return hit ? hit.slice(want.length) : ''
+  }
   const r = await $.process.run(['/bin/sh', '-c', 'printenv "$1" || true', 'hw', name])
   return r.stdout.replace(/\n$/, '')
 }
@@ -370,15 +416,14 @@ export const register: Register = (on, options) => {
     disarmTimer()
     if (cfg.s.stateFile) {
       try {
-        const home = await $.env.get('HOME')
-        const dir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`
-        await $.process.run([
-          '/bin/sh',
-          '-c',
-          'find "$1" -name "*.json" -mtime +7 -delete 2>/dev/null || true',
-          'hw',
-          `${dir}/handoff-watcher/state`,
-        ])
+        const dir = `${await configDir($)}/handoff-watcher/state`
+        const now = await $.clock.now()
+        if (await $.fs.exists(dir))
+          for (const f of await $.fs.list(dir)) {
+            if (f.kind !== 'file' || !f.name.endsWith('.json')) continue
+            const path = `${dir}/${f.name}`
+            if (now - (await $.fs.stat(path)).mtimeMs > STATE_MAX_AGE_MS) await $.fs.remove(path)
+          }
       } catch {
         // errors ignored
       }

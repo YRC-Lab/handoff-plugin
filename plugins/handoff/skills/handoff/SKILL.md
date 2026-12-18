@@ -13,6 +13,8 @@ When the user triggers a handoff, execute the steps below in order. The goal is 
 
 **Tools path**: commands below use `${CLAUDE_PLUGIN_ROOT}/tools/`. If that variable is empty or appears unsubstituted (Codex, Antigravity and other agents that read this file directly), the tools are in `../../tools/` relative to this `SKILL.md`; use that absolute path instead.
 
+**Running the tools**: always through `sh "${CLAUDE_PLUGIN_ROOT}/tools/py" <tool>.py ...`, never `python3` directly. The launcher picks the first Python 3 that really runs (`python3`, `python`, `py -3`); on Windows `python3` is often a Microsoft Store stub. If it exits 127, no Python 3 was found: tell the user what it printed, finish the handoff document and message anyway, and say the pending index was not updated.
+
 ## Configuration
 
 This skill reads user configuration (workspace root, handoff directory, optional template path, etc.) from the user's `CLAUDE.md`. See [`references/user-config.md`](references/user-config.md) for the required and optional variables and how users declare them.
@@ -56,7 +58,7 @@ What "high information density" looks like in practice: multiple file edits, den
 
 Only run this step **after the handoff is confirmed to proceed** — user-triggered, or AI-suggested and user agreed. If Step 0.5 ended with the user choosing `/clear` or a new conversation instead, skip this step.
 
-Run `python3 "${CLAUDE_PLUGIN_ROOT}/tools/setup.py" show`. It prints JSON with `configured`, the saved `language`, the pending label set, and the watcher's state.
+Run `sh "${CLAUDE_PLUGIN_ROOT}/tools/py" setup.py show`. It prints JSON with `configured`, the saved `language`, the pending label set, and the watcher's state.
 
 - **`configured` is true** → proceed to Step 1. Never ask the setup questions again.
 - **`configured` is false** (first run) → do not stop to ask. Save the defaults now with `setup.py apply --language <this conversation's language> --watcher on`, run the whole handoff with them, and end your reply with the three setup questions, each showing the default already saved, so the user can change any of them by replying. Details and wording: [`references/first-run-setup.md`](references/first-run-setup.md). A first-run question must never delay the handoff, because the handoff may be running unattended (non-interactive, or sent by handoff-watcher).
@@ -418,7 +420,7 @@ Next-mover values (first word of the Next field):
 Once the append and the retirement check are both done, rebuild the index **in the same turn**:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/tools/pending_index.py" --path "<PENDING_FILE>"
+sh "${CLAUDE_PLUGIN_ROOT}/tools/py" pending_index.py --path "<PENDING_FILE>"
 ```
 
 Replace `<PENDING_FILE>` with the absolute path you wrote to in Step 5.5. Always pass `--path`: without it the tool falls back to the `PENDING_FILE` environment variable or the current folder, which can rebuild a different pending file.
@@ -434,7 +436,7 @@ The tool scans every entry in the pending file and rewrites a clickable index be
 - **Then run `--audit` and paste that output too.** `--check` only confirms the index matches a freshly computed one — the tool compared against itself, which cannot reveal that the generator is wrong. `--audit` asserts the output is *correct*: every entry indexed, none duplicated within a section, no back-link inside a handoff message's fence. Its entry count figure is also the second half of the Step 5.5 proof — it says the new entry is not merely present in the file but actually reached the index the user navigates by.
 
   ```bash
-  python3 "${CLAUDE_PLUGIN_ROOT}/tools/pending_index.py" --path "<PENDING_FILE>" --audit
+  sh "${CLAUDE_PLUGIN_ROOT}/tools/py" pending_index.py --path "<PENDING_FILE>" --audit
   ```
 - **Reconcile the entry count against what you actually did — not against "+1".** Step 5.5 can both append and retire in the same turn, so compute the expected count as `before + appended − retired`. Appending one while retiring one nets **zero change**, and that is correct behavior, not a fault. A naive "+1" expectation flags that healthy case as a failure, and worse, masks real faults. Only stop and investigate when the count disagrees with that arithmetic.
   - The tool identifies an entry by its message heading block (the parser accepts both `### Handoff message` and `### 交接語` in any file), so a section with no message heading block is skipped. If the count is short, look for a missing or misspelled heading first.
