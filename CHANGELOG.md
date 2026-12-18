@@ -2,9 +2,10 @@
 
 ## handoff 3.5.1, handoff-watcher 0.4.1 — 2026-12-18
 
-Windows support (#1, reported by a lab student).
+Windows support (#1, reported by a lab student) and first-run setup after switching marketplaces (#3).
 
 - handoff: tools run through `tools/py`, which uses the first Python 3 that really runs (`python3`, `python`, `py -3`) and skips the Microsoft Store `python3` stub; when none runs it exits 127 with install steps. Skills no longer call `python3` directly. The launcher sets `PYTHONUTF8=1` so non-ASCII paths print on Windows consoles.
+- handoff: first-run setup no longer picks a disabled older install after switching marketplaces (#3); it uses the enabled `handoff` from its own marketplace and the watcher from the same one.
 - handoff: `setup.py` finds `claude` with `shutil.which`, which resolves `claude.exe` / `claude.cmd` on Windows.
 - handoff-watcher: background tasks are counted from the transcript through the mod file API; no Python needed.
 - handoff-watcher: state file write, rename and week-old cleanup use the mod file API instead of `/bin/sh` and `find -delete`.
