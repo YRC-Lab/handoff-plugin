@@ -1,6 +1,6 @@
 {
   "name": "handoff-watcher",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Requests a handoff automatically when a conversation is idle and its prompt cache is about to expire, when context use passes a threshold, or when a usage limit is nearly used up. Every threshold, pattern and prompt is an option.",
   "userConfig": {
     "idleDelayMinutes": {
@@ -280,6 +280,13 @@
       "type": "string",
       "title": "Worker mode: context prompt suffix",
       "description": "Text inserted at {workerSuffix} in the context prompt, for workers only.",
+      "default": "",
+      "required": false
+    },
+    "statePattern": {
+      "type": "string",
+      "title": "Worker mode: state line pattern",
+      "description": "Empty = off. Regular expression matched against the last non-empty line of a worker answer; capture group 1 must be done, todo or wait. done and wait: nothing is sent. todo or no state line: the reminder prompt is sent once after the idle delay.",
       "default": "",
       "required": false
     }

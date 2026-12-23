@@ -1121,3 +1121,97 @@ test('state files untouched for over a week are removed at session start; fresh 
   expect(files.has(`${dir}/old.json`)).toBe(false)
   expect(files.has(`${dir}/new.json`)).toBe(true)
 })
+
+// ── worker state line (statePattern) ──
+const S = { ...W, statePattern: '^WORKER-STATE:\\s*(done|todo|wait)\\b' }
+const ends = (answer: string) => ({ ...turnEnd, answer }) as any
+const stateCases: [string, string, number, string | null][] = [
+  ['todo', 'ok\nWORKER-STATE: todo write the file', 1, 'todo'],
+  ['no state line', 'ok', 1, null],
+  ['a report but no state line', 'ok\nDONE-REPORT: task 1', 1, null],
+  ['done', 'ok\nDONE-REPORT: task 1\nWORKER-STATE: done\n\n', 0, 'done'],
+  ['wait', 'ok\nWORKER-STATE: wait the leader', 0, 'wait'],
+  ['done not on the last line', 'WORKER-STATE: done\nOne more thing', 1, null],
+  ['done quoted', 'ok\n> WORKER-STATE: done', 1, null],
+  ['done in an unclosed code block', '```\nWORKER-STATE: done', 1, null],
+  ['done inside a closed code block', '```\nWORKER-STATE: done\n```', 1, null],
+  ['done after a closed code block', '```\nx\n```\nWORKER-STATE: done', 0, 'done'],
+]
+for (const [name, answer, sends, paneState] of stateCases)
+  test(`state line, ${name}: ${sends} reminder(s)`, { options: S }, async ($, on) => {
+    const { clock, submitted, runs } = world(on, { env: workerEnv })
+    await $.prompt.submit(fromPeer())
+    await $.turn.complete(ends(answer))
+    expect(lastState(runs).paneState).toBe(paneState)
+    await clock.advance(FIRE_AFTER_MS * 3)
+    expect(submitted).toEqual(sends ? [D.reminderPrompt] : [])
+  })
+
+test('state line: done at 45% context sends nothing', { options: S }, async ($, on) => {
+  const { clock, submitted } = world(on, { env: workerEnv, tokens: 400_000, percent: 45 })
+  await $.prompt.submit(fromPeer())
+  await $.turn.complete(ends('WORKER-STATE: done'))
+  await clock.advance(FIRE_AFTER_MS * 3)
+  expect(submitted).toEqual([])
+})
+
+test('state line: todo at 45% context still gets the context handoff', { options: S }, async ($, on) => {
+  const { clock, submitted } = world(on, { env: workerEnv, tokens: 400_000, percent: 45 })
+  await $.prompt.submit(fromPeer())
+  await $.turn.complete(ends('WORKER-STATE: todo x'))
+  await clock.advance(CTX_IDLE_MS.handoff + 1000)
+  expect(ctxFires(submitted).length).toBe(1)
+})
+
+test('state line: done at a usage limit sends nothing', { options: S }, async ($, on) => {
+  const { clock, submitted } = world(on, { env: workerEnv, limits: [{ kind: 'five_hour', percentUsed: 99 }] })
+  await $.prompt.submit(fromPeer())
+  await $.turn.complete(ends('WORKER-STATE: done'))
+  await clock.advance(FIRE_AFTER_MS * 3)
+  expect(submitted).toEqual([])
+})
+
+for (const answer of ['WORKER-STATE: todo x', 'ok'])
+  test(`state line, ${answer}: a new message cancels the timer`, { options: S }, async ($, on) => {
+    const { clock, submitted } = world(on, { env: workerEnv })
+    await $.prompt.submit(fromPeer())
+    await $.turn.complete(ends(answer))
+    await clock.advance(FIRE_AFTER_MS - 1000)
+    await $.prompt.submit(fromPeer('more work'))
+    await clock.advance(FIRE_AFTER_MS)
+    expect(submitted).toEqual([])
+  })
+
+test('state line: a new turn clears the previous state in the state file', { options: S }, async ($, on) => {
+  const { runs } = world(on, { env: workerEnv })
+  await $.prompt.submit(fromPeer())
+  await $.turn.complete(ends('WORKER-STATE: done'))
+  await $.turn.start({ turnId: 't2' } as any)
+  expect(lastState(runs).paneState).toBe(null)
+})
+
+test('state line: a non-worker is unaffected', { options: S }, async ($, on) => {
+  const { clock, submitted, runs } = world(on)
+  await $.prompt.submit(userSays('a'))
+  await $.turn.complete(ends('WORKER-STATE: done'))
+  expect('paneState' in lastState(runs)).toBe(false)
+  await clock.advance(FIRE_AFTER_MS + 1000)
+  expect(fires(submitted)).toBe(1)
+})
+
+test('state line off by default: a todo after a report sends nothing, no paneState field', { options: W }, async ($, on) => {
+  const { clock, submitted, runs } = world(on, { env: workerEnv })
+  await $.prompt.submit(fromPeer())
+  await $.turn.complete(ends('DONE-REPORT: x\nWORKER-STATE: todo y'))
+  expect('paneState' in lastState(runs)).toBe(false)
+  await clock.advance(FIRE_AFTER_MS * 3)
+  expect(submitted).toEqual([])
+})
+
+test('state line: an invalid pattern leaves the feature off', { options: { ...W, statePattern: '(' } }, async ($, on) => {
+  const { clock, submitted } = world(on, { env: workerEnv })
+  await $.prompt.submit(fromPeer())
+  await $.turn.complete(reportEnd)
+  await clock.advance(FIRE_AFTER_MS * 3)
+  expect(submitted).toEqual([])
+})

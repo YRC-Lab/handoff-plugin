@@ -71,6 +71,9 @@ export const DEFAULTS = {
   nonWorkerRoles: '', // comma-separated role values that are never workers
   reportPattern: '^REPORT:', // a worker answer matching this (multiline) counts as reported
   workerContextSuffix: '', // text appended where the context prompt has {workerSuffix}, for workers only
+  // worker only: regex for a state line (the answer's last non-empty line), capture group 1 = done | todo | wait.
+  // '' = off. When set, it replaces reportPattern in deciding whether a worker is left alone.
+  statePattern: '',
 }
 export type Settings = typeof DEFAULTS
 
@@ -98,6 +101,18 @@ const rx = (s: string, fallback: string, flags = '') => {
   }
 }
 
+export type PaneState = 'done' | 'todo' | 'wait'
+
+// The state named by the last non-empty line of an answer; null when there is none, or that line is inside an
+// unclosed code fence.
+export function stateOf(answer: string, pattern: RegExp): PaneState | null {
+  const lines = answer.trimEnd().split(/\r?\n/)
+  const last = lines.pop() ?? ''
+  if (lines.filter(l => /^\s*(```|~~~)/.test(l)).length % 2 === 1) return null
+  const v = pattern.exec(last)?.[1]?.toLowerCase()
+  return v === 'done' || v === 'todo' || v === 'wait' ? v : null
+}
+
 export type Config = ReturnType<typeof buildConfig>
 
 export function buildConfig(options?: PluginOptions) {
@@ -109,6 +124,13 @@ export function buildConfig(options?: PluginOptions) {
   const command = rx(s.handoffCommandPattern, DEFAULTS.handoffCommandPattern)
   const excluded = rx(s.handoffCommandExcludePattern, DEFAULTS.handoffCommandExcludePattern)
   const report = rx(s.reportPattern, DEFAULTS.reportPattern, 'm')
+  // an empty or invalid state pattern turns the feature off (never "matches everything")
+  let state: RegExp | undefined
+  try {
+    if (s.statePattern) state = new RegExp(s.statePattern)
+  } catch {
+    state = undefined
+  }
   const roles = s.nonWorkerRoles.split(',').map(r => r.trim()).filter(Boolean)
   const idleMs = min(s.idleDelayMinutes)
   const idleMinutes = s.idleDelayMinutes
@@ -130,6 +152,7 @@ export function buildConfig(options?: PluginOptions) {
     isHandoffCommand: (c: string | undefined) => typeof c === 'string' && command.test(c) && !excluded.test(c),
     isReport: (answer: string) => report.test(answer),
     workerEnabled: s.workerEnvVar !== '',
+    statePattern: state,
     nonWorkerRoles: roles,
     idlePrompt: fill(s.idlePrompt, { idleMinutes }),
     reminderPrompt: fill(s.reminderPrompt, { idleMinutes }),
@@ -237,6 +260,8 @@ export type WatcherState = {
   contextPercent: number | null
   thresholds: { notice: number; handoff: number; stop: number }
   lastSent: { kind: string; at: string } | null
+  // present only for a worker with statePattern set: what its last answer's state line said
+  paneState?: PaneState | null
 }
 
 let lastState: WatcherState | undefined
@@ -250,6 +275,7 @@ async function writeState(
     fireKind?: WatcherState['fireKind']
     contextPercent?: number | null
     lastSent?: WatcherState['lastSent']
+    paneState?: PaneState | null
   },
 ) {
   if (!cfg.s.stateFile) return
@@ -470,7 +496,8 @@ export const register: Register = (on, options) => {
 
   on('turn.start', async ($, e, next) => {
     disarmTimer()
-    await writeState($, cfg, { status: 'busy' })
+    // a running turn has no state yet: drop the previous answer's
+    await writeState($, cfg, { status: 'busy', ...(lastState?.paneState !== undefined ? { paneState: null } : {}) })
     return next(e)
   })
 
@@ -489,6 +516,19 @@ export const register: Register = (on, options) => {
       return result
     }
     hasReported = cfg.workerEnabled && cfg.isReport(e.answer ?? '')
+    if (cfg.statePattern && (await isWorker($, cfg))) {
+      const paneState = stateOf(e.answer ?? '', cfg.statePattern)
+      await writeState($, cfg, { paneState })
+      // done or waiting: nothing is sent, not even a usage-limit handoff (the hit stays for other sessions)
+      if (paneState === 'done' || paneState === 'wait') {
+        disarmTimer()
+        await logEvent($, cfg, 'skip', { why: `worker_${paneState}` })
+        await writeState($, cfg, { status: 'idle' })
+        return result
+      }
+      // todo or no state line: a report in the answer no longer leaves the worker alone
+      hasReported = false
+    }
     try {
       const { hits, tokens } = await newQuotaHits($, cfg)
       if (hits.length > 0 && tokens >= cfg.minTokens) {
@@ -562,7 +602,7 @@ export const register: Register = (on, options) => {
         }
         hasReminded = true
         sentKind = undefined
-        $.ui.toast(`handoff-watcher: worker idle for about ${cfg.s.idleDelayMinutes} minutes without a report, sending the report reminder`)
+        $.ui.toast(`handoff-watcher: worker idle for about ${cfg.s.idleDelayMinutes} minutes ${cfg.statePattern ? 'and not marked done' : 'without a report'}, sending the report reminder`)
         await logEvent($, cfg, 'sent', { kind: 'remind' })
         const nowIso = new Date(await $.clock.now()).toISOString()
         await writeState($, cfg, {

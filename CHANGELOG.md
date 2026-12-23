@@ -1,5 +1,10 @@
 # Changelog
 
+## handoff-watcher 0.5.0 — 2026-12-23
+
+- handoff-watcher: new worker option `statePattern` (empty by default: nothing changes). A worker whose answer ends with a `done` or `wait` state line gets no timer and no prompt; `todo` or no state line gets `reminderPrompt` once after `idleDelayMinutes`, whether or not the answer has a report.
+- handoff-watcher: with `statePattern` set, the state file has a `paneState` field for workers (`done`, `todo`, `wait` or `null`).
+
 ## handoff 3.5.1, handoff-watcher 0.4.1 — 2026-12-18
 
 Windows support (#1, reported by a lab student) and first-run setup after switching marketplaces (#3).

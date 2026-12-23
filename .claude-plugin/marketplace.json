@@ -16,7 +16,7 @@
       "name": "handoff-watcher",
       "source": "./plugins/handoff-watcher",
       "description": "Starts a handoff for you when the conversation sits idle before the prompt cache expires, when context use passes a threshold, or when a usage limit is nearly reached.",
-      "version": "0.4.1"
+      "version": "0.5.0"
     }
   ]
 }

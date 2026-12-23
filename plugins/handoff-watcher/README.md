@@ -21,6 +21,15 @@ Prompt texts: `idlePrompt`, `contextPrompt`, `quotaPrompt`, `backgroundPrompt`, 
 
 For setups where a coordinator starts worker conversations. Set `workerEnvVar` to the name of an environment variable that marks a worker (set and not `0`). Then: any prompt arms a worker, a worker that has reported (its answer matches `reportPattern`) is left alone, and a worker idle without a report gets `reminderPrompt` once per assignment instead of a handoff. A value of `roleEnvVar` listed in `nonWorkerRoles` (comma-separated) is never a worker. `workerContextSuffix` is added to the context prompt for workers.
 
+### State line (off by default)
+
+A report marker does not say whether a worker is finished. Set `statePattern` to let the worker say so, for example `^WORKER-STATE:\s*(done|todo|wait)\b`, and tell your workers to end every answer with such a line. Only the last non-empty line counts (not a quoted line, not one inside a code block); capture group 1 must be `done`, `todo` or `wait`.
+
+- `done` or `wait`: no timer and no prompt of any kind.
+- `todo`, or no state line: after `idleDelayMinutes` the worker gets `reminderPrompt` once per assignment, even if its answer has a report. Past the context handoff threshold it gets the context handoff instead.
+
+The default `reminderPrompt` speaks of a report, so set it to ask for your state line too. An empty or invalid pattern leaves the feature off. Workers only; other conversations are unaffected.
+
 ## Status line
 
 When `stateFile` is true (the default), the watcher writes its state to `$CLAUDE_CONFIG_DIR/handoff-watcher/state/<session id>.json` (`~/.claude/handoff-watcher/state/<session id>.json` when unset):
@@ -35,7 +44,8 @@ When `stateFile` is true (the default), the watcher writes its state to `$CLAUDE
   "fireKind": "idle" | "context" | "remind" | null,
   "contextPercent": 41 | null,
   "thresholds": { "notice": 39, "handoff": 40, "stop": 60 },
-  "lastSent": { "kind": "idle", "at": "..." } | null
+  "lastSent": { "kind": "idle", "at": "..." } | null,
+  "paneState": "done" | "todo" | "wait" | null   // only for a worker with statePattern set
 }
 ```
 
